@@ -10,6 +10,9 @@ const DEFAULT_SPEED = 1;
 const REWIND_SECONDS = 5;
 // CSV の項目が空のときに表示する文字列
 const EMPTY_FIELD = '-';
+// ループ範囲を保存するクッキー（音声ファイル名 → [開始点, 終了点] の JSON）
+const LOOP_COOKIE = 'loopRanges';
+const LOOP_COOKIE_MAX_AGE = 60 * 60 * 24 * 365; // 1年
 
 const dom = {
     audio: document.getElementById('audioPlayer'),
@@ -74,6 +77,49 @@ function setControlsEnabled(enabled) {
     for (const btn of buttons) {
         btn.disabled = !enabled;
     }
+}
+
+// --- ループ範囲の保存（クッキー） ---
+// 音声ごとにループ範囲を保存し、リロード後もその音声を選び直せば復元する。
+// 「解除」ボタンを押すまで保持する。
+function readLoopRanges() {
+    const entry = document.cookie.split('; ').find((c) => c.startsWith(LOOP_COOKIE + '='));
+    if (!entry) return {};
+    try {
+        const ranges = JSON.parse(decodeURIComponent(entry.slice(LOOP_COOKIE.length + 1)));
+        return ranges && typeof ranges === 'object' ? ranges : {};
+    } catch {
+        return {};
+    }
+}
+
+function writeLoopRanges(ranges) {
+    const value = encodeURIComponent(JSON.stringify(ranges));
+    const maxAge = Object.keys(ranges).length > 0 ? LOOP_COOKIE_MAX_AGE : 0;
+    document.cookie = `${LOOP_COOKIE}=${value}; max-age=${maxAge}; path=/; SameSite=Lax`;
+}
+
+function saveLoopRange() {
+    const track = state.currentTrack;
+    if (!track) return;
+    const ranges = readLoopRanges();
+    if (state.loopStart === null && state.loopEnd === null) {
+        delete ranges[track.filename];
+    } else {
+        ranges[track.filename] = [state.loopStart, state.loopEnd];
+    }
+    writeLoopRanges(ranges);
+}
+
+// 保存済みのループ範囲を復元する。復元できたら true を返す
+function restoreLoopRange(track) {
+    const saved = readLoopRanges()[track.filename];
+    const isTime = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+    if (!Array.isArray(saved) || !isTime(saved[0])) return false;
+    state.loopStart = saved[0];
+    state.loopEnd = isTime(saved[1]) && saved[1] > saved[0] ? saved[1] : null;
+    updateLoopRange();
+    return true;
 }
 
 // --- メタデータ読み込み ---
@@ -158,6 +204,9 @@ function changeAudio(filename) {
     setStatus('');
     updatePlayPauseButton();
     clearLoopRange();
+    if (restoreLoopRange(track)) {
+        setStatus('前回のループ範囲を復元しました');
+    }
     resetSpeed();
 }
 
@@ -271,6 +320,7 @@ function setLoopStart() {
         state.loopEnd = null;
     }
     updateLoopRange();
+    saveLoopRange();
     setStatus(`開始点を ${formatTime(state.loopStart)} に設定しました`);
 }
 
@@ -285,6 +335,7 @@ function setLoopEnd() {
     state.loopStart = start;
     state.loopEnd = end;
     updateLoopRange();
+    saveLoopRange();
     setStatus(`終了点を ${formatTime(end)} に設定しました`);
 }
 
@@ -367,6 +418,7 @@ function bindEvents() {
     dom.loopEndBtn.addEventListener('click', setLoopEnd);
     dom.loopClearBtn.addEventListener('click', () => {
         clearLoopRange();
+        saveLoopRange();
         setStatus('ループ範囲を解除しました（全体ループ）');
     });
 
