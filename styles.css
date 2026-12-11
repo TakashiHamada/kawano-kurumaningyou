@@ -112,6 +112,35 @@ button:focus-visible {
     margin-bottom: 10px;
 }
 
+.category-tabs {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.category-tab {
+    flex: 1;
+    background: var(--color-input);
+    color: var(--color-text-sub);
+    border: 1px solid var(--color-gold);
+    padding: 7px 0;
+    font-size: 14px;
+    font-weight: bold;
+    letter-spacing: 0.1em;
+    border-radius: var(--radius);
+    cursor: pointer;
+    transition: background-color var(--transition), color var(--transition);
+}
+
+.category-tab:hover {
+    background: #F0E8D8;
+}
+
+.category-tab.active {
+    background: var(--color-gold);
+    color: var(--color-input);
+}
+
 .audio-selector select {
     width: 100%;
     padding: 10px 12px;

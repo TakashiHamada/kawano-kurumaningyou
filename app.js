@@ -10,6 +10,8 @@ const DEFAULT_SPEED = 1;
 const REWIND_SECONDS = 5;
 // CSV の項目が空のときに表示する文字列
 const EMPTY_FIELD = '-';
+// CSV の category が空の音声を入れる分類。タブは常にいちばん右に置く
+const DEFAULT_CATEGORY = 'その他';
 // ループ範囲を保存するクッキー（音声ファイル名 → [開始点, 終了点] の JSON）
 const LOOP_COOKIE = 'loopRanges';
 const LOOP_COOKIE_MAX_AGE = 60 * 60 * 24 * 365; // 1年
@@ -17,6 +19,7 @@ const LOOP_COOKIE_MAX_AGE = 60 * 60 * 24 * 365; // 1年
 const dom = {
     audio: document.getElementById('audioPlayer'),
     audioSelect: document.getElementById('audioSelect'),
+    categoryTabs: document.getElementById('categoryTabs'),
     audioTitle: document.getElementById('audioTitle'),
     speaker: document.getElementById('speaker'),
     recordedDate: document.getElementById('recordedDate'),
@@ -37,6 +40,8 @@ const state = {
     // ファイル名 → 音声情報。CSV の行順を保持する
     tracks: new Map(),
     currentTrack: null,
+    // 選択中の分類タブ
+    currentCategory: null,
     loopStart: null,
     loopEnd: null,
     // 直前の timeupdate 時点の再生位置（終了点を「再生で通過した」かの判定用）
@@ -132,26 +137,30 @@ async function loadAudioMetadata() {
         }
         parseCsv(await response.text());
         await fetchFileSizes();
+        populateCategoryTabs();
         populateAudioSelector();
+        setControlsEnabled(false);
+        setStatus('');
     } catch (error) {
         console.error('メタデータの読み込みに失敗しました:', error);
         setStatus('メタデータの読み込みに失敗しました。');
     }
 }
 
-// CSV（filename,title,speaker,recorded_date）を読み込む。
+// CSV（filename,title,speaker,recorded_date,category）を読み込む。
 // 手作業で編集されるため、BOM・CRLF・項目前後の空白・空行を許容する。
 function parseCsv(csvText) {
     const lines = csvText.replace(/^﻿/, '').split(/\r?\n/);
     // 1行目はヘッダー
     for (const line of lines.slice(1)) {
-        const [filename, title, speaker, recordedDate] = line.split(',').map((field) => field.trim());
+        const [filename, title, speaker, recordedDate, category] = line.split(',').map((field) => field.trim());
         if (!filename || state.tracks.has(filename)) continue;
         state.tracks.set(filename, {
             filename,
             title: title || filename,
             speaker: speaker || EMPTY_FIELD,
             recordedDate: recordedDate || EMPTY_FIELD,
+            category: category || DEFAULT_CATEGORY,
             fileSizeMB: null,
             // 関連画像。音声を選択したときに img/ から探して設定する（findImages）
             images: null,
@@ -174,19 +183,64 @@ async function fetchFileSizes() {
     }));
 }
 
+// --- 分類タブ ---
+// タブは CSV に出てくる分類の順に並べ、「その他」だけは常にいちばん右に置く。
+// 分類を増やすときは CSV の category に新しい名前を書けばタブが増える。
+function getCategories() {
+    const categories = new Set([...state.tracks.values()].map((track) => track.category));
+    categories.delete(DEFAULT_CATEGORY);
+    return [...categories, DEFAULT_CATEGORY];
+}
+
+function populateCategoryTabs() {
+    const categories = getCategories();
+    const tabs = categories.map((category) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'category-tab';
+        btn.textContent = category;
+        btn.dataset.category = category;
+        btn.setAttribute('role', 'tab');
+        btn.addEventListener('click', () => selectCategory(category));
+        return btn;
+    });
+    dom.categoryTabs.replaceChildren(...tabs);
+    // 起動時はいちばん左のタブ（今年の演目）を選ぶ
+    setCurrentCategory(categories[0]);
+}
+
+function setCurrentCategory(category) {
+    state.currentCategory = category;
+    for (const btn of dom.categoryTabs.children) {
+        const active = btn.dataset.category === category;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+    }
+}
+
+// タブを切り替えてもプルダウンの中身が変わるだけで、再生中の音声はそのまま続ける
+function selectCategory(category) {
+    if (category === state.currentCategory) return;
+    setCurrentCategory(category);
+    populateAudioSelector();
+}
+
+// 選択中のタブに属する音声だけをプルダウンに並べる
 function populateAudioSelector() {
     // 先頭にプレースホルダーを表示し、起動時は音声を自動ダウンロードしない
     const placeholder = new Option('音声を選択してください', '');
-    const options = [...state.tracks.values()].map((track) => new Option(
-        track.title + (track.fileSizeMB ? ` [${track.fileSizeMB}MB]` : ''),
-        track.filename
-    ));
+    const options = [...state.tracks.values()]
+        .filter((track) => track.category === state.currentCategory)
+        .map((track) => new Option(
+            track.title + (track.fileSizeMB ? ` [${track.fileSizeMB}MB]` : ''),
+            track.filename
+        ));
     dom.audioSelect.replaceChildren(placeholder, ...options);
 
-    // ユーザーが任意で選択するまでダウンロードしないため、ここでは自動選択しない
-    dom.audioSelect.value = '';
-    setControlsEnabled(false);
-    setStatus('');
+    // ユーザーが任意で選択するまでダウンロードしないため、ここでは自動選択しない。
+    // 再生中の音声がこのタブにあれば、それを選択状態にする
+    const current = state.currentTrack;
+    dom.audioSelect.value = current?.category === state.currentCategory ? current.filename : '';
 }
 
 // --- 音声切り替え ---
